@@ -195,22 +195,32 @@ async function buscarChamadoPorId(req, res) {
         const { id } = req.params;
 
         let consulta = `
-            SELECT
-                chamados.id,
-                chamados.usuario_id,
-                chamados.tecnico_id,
-                chamados.titulo,
-                chamados.descricao,
-                chamados.prioridade,
-                chamados.status,
-                chamados.criado_em,
-                chamados.atualizado_em,
-                categorias.nome AS categoria
-            FROM chamados
-            INNER JOIN categorias
-                ON chamados.categoria_id = categorias.id
-            WHERE chamados.id = $1
-        `;
+    SELECT
+        chamados.id,
+        chamados.usuario_id,
+        chamados.tecnico_id,
+        solicitante.nome AS solicitante,
+        tecnico.nome AS tecnico,
+        chamados.titulo,
+        chamados.descricao,
+        chamados.prioridade,
+        chamados.status,
+        chamados.criado_em,
+        chamados.atualizado_em,
+        categorias.nome AS categoria
+    FROM chamados
+
+    INNER JOIN categorias
+        ON chamados.categoria_id = categorias.id
+
+    INNER JOIN usuarios AS solicitante
+        ON chamados.usuario_id = solicitante.id
+
+    LEFT JOIN usuarios AS tecnico
+        ON chamados.tecnico_id = tecnico.id
+
+    WHERE chamados.id = $1
+`;
 
         const parametros = [id];
 

@@ -2,6 +2,10 @@
 import { useEffect, useState } from 'react'
 import api from './services/api'
 import Login from './pages/Login'
+import Chamados from './pages/Chamados'
+import DetalhesChamado from './pages/DetalhesChamado'
+import NovoChamado from './pages/NovoChamado'
+import './App.css'
 
 function App() {
   const token = localStorage.getItem('token')
@@ -9,52 +13,51 @@ function App() {
   const [paginaAtual, setPaginaAtual] = useState('Visão geral')
   const [mensagemApi, setMensagemApi] = useState('Conectando...')
 
-const [chamados, setChamados] = useState<any[]>([])
-const [carregandoChamados, setCarregandoChamados] = useState(true)
-const [erroChamados, setErroChamados] = useState('')
+  const [chamadoSelecionado, setChamadoSelecionado] = useState<number | null>(null)
 
-  
-useEffect(() => {
-  if (!token) return
+  const [chamados, setChamados] = useState<any[]>([])
+  const [carregandoChamados, setCarregandoChamados] = useState(true)
+  const [erroChamados, setErroChamados] = useState('')
 
-  api.get('/')
-    .then((response) => {
-      setMensagemApi(response.data.mensagem)
-    })
-    .catch(() => {
-      setMensagemApi('Erro ao conectar com a API')
-    })
+  // Busca informações da API e dos chamados
+  useEffect(() => {
+    if (!token) return
 
-  api.get('/chamados')
-    .then((response) => {
-      setChamados(response.data.chamados)
-      setErroChamados('')
-    })
-    .catch(() => {
-      setErroChamados('Não foi possível carregar os chamados.')
-    })
-    .finally(() => {
-      setCarregandoChamados(false)
-    })
+    api.get('/')
+      .then((response) => {
+        setMensagemApi(response.data.mensagem)
+      })
+      .catch(() => {
+        setMensagemApi('Erro ao conectar com a API')
+      })
 
-}, [token])
+    api.get('/chamados')
+      .then((response) => {
+        setChamados(response.data.chamados)
+        setErroChamados('')
+      })
+      .catch(() => {
+        setErroChamados('Não foi possível carregar os chamados.')
+      })
+      .finally(() => {
+        setCarregandoChamados(false)
+      })
+  }, [token])
 
+  // Indicadores do dashboard
+  const totalChamados = chamados.length
 
-const totalChamados = chamados.length
+  const chamadosAbertos = chamados.filter(
+    (chamado) => chamado.status === 'aberto'
+  ).length
 
-const chamadosAbertos = chamados.filter(
-  (chamado) => chamado.status === 'aberto'
-).length
+  const chamadosEmAndamento = chamados.filter(
+    (chamado) => chamado.status === 'em_andamento'
+  ).length
 
-const chamadosEmAndamento = chamados.filter(
-  (chamado) => chamado.status === 'em_andamento'
-).length
-
-const chamadosConcluidos = chamados.filter(
-  (chamado) => chamado.status === 'concluido'
-).length
-
-
+  const chamadosConcluidos = chamados.filter(
+    (chamado) => chamado.status === 'concluido'
+  ).length
 
   const paginas = [
     'Visão geral',
@@ -62,6 +65,18 @@ const chamadosConcluidos = chamados.filter(
     'Novo chamado',
     'Usuários'
   ]
+
+  // Abre os detalhes do chamado selecionado
+  function abrirDetalhesChamado(id: number) {
+    setChamadoSelecionado(id)
+    setPaginaAtual('Detalhes do chamado')
+  }
+
+  // Volta para a listagem de chamados
+  function voltarParaChamados() {
+    setChamadoSelecionado(null)
+    setPaginaAtual('Chamados')
+  }
 
   if (!token) {
     return <Login />
@@ -84,7 +99,10 @@ const chamadosConcluidos = chamados.filter(
               key={pagina}
               type="button"
               className={paginaAtual === pagina ? 'active' : ''}
-              onClick={() => setPaginaAtual(pagina)}
+              onClick={() => {
+                setPaginaAtual(pagina)
+                setChamadoSelecionado(null)
+              }}
             >
               {pagina}
             </button>
@@ -112,6 +130,7 @@ const chamadosConcluidos = chamados.filter(
         </header>
 
         <section className="dashboard">
+
           {paginaAtual === 'Visão geral' ? (
             <>
               <h2>Visão geral</h2>
@@ -140,36 +159,60 @@ const chamadosConcluidos = chamados.filter(
               </div>
 
               <div className="recent-tickets">
-              <h2>Chamados recentes</h2>
+                <h2>Chamados recentes</h2>
 
-              {carregandoChamados ? (
-                <p>Carregando chamados...</p>
-              ) : erroChamados ? (
-                <p>{erroChamados}</p>
-              ) : chamados.length === 0 ? (
-                <p>Nenhum chamado cadastrado.</p>
-              ) : (
-                <div className="ticket-list">
-                  {chamados.slice(0, 5).map((chamado) => (
-                    <div className="ticket-item" key={chamado.id}>
-                      <div>
-                        <strong>#{chamado.id} - {chamado.titulo}</strong>
-                        <p>{chamado.categoria}</p>
+                {carregandoChamados ? (
+                  <p>Carregando chamados...</p>
+                ) : erroChamados ? (
+                  <p>{erroChamados}</p>
+                ) : chamados.length === 0 ? (
+                  <p>Nenhum chamado cadastrado.</p>
+                ) : (
+                  <div className="ticket-list">
+                    {chamados.slice(0, 5).map((chamado) => (
+                      <div
+                        className="ticket-item"
+                        key={chamado.id}
+                        onClick={() => abrirDetalhesChamado(chamado.id)}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        <div>
+                          <strong>
+                            #{chamado.id} - {chamado.titulo}
+                          </strong>
+                          <p>{chamado.categoria}</p>
+                        </div>
+
+                        <span className={`ticket-status ${chamado.status}`}>
+                          {chamado.status.replace('_', ' ')}
+                        </span>
                       </div>
-
-                      <span>{chamado.status.replace('_', ' ')}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    ))}
+                  </div>
+                )}
               </div>
+            </>
+          ) : paginaAtual === 'Chamados' ? (
+            <Chamados aoSelecionarChamado={abrirDetalhesChamado} />
+          ) : paginaAtual === 'Novo chamado' ? (
+            <NovoChamado />
+          ) : paginaAtual === 'Detalhes do chamado' && chamadoSelecionado !== null ? (
+            <>
+              <button
+                type="button"
+                onClick={voltarParaChamados}
+                style={{ marginBottom: '20px', cursor: 'pointer' }}
+              >
+                ← Voltar para chamados
+              </button>
 
+              <DetalhesChamado chamadoId={chamadoSelecionado} />
             </>
           ) : (
             <h2>Página: {paginaAtual}</h2>
           )}
-        </section>
 
+        </section>
       </main>
     </div>
   )
