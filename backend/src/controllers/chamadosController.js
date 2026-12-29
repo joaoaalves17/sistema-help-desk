@@ -1,9 +1,15 @@
+
 const pool = require('../config/database');
 
 
 // Abrir chamado
 async function abrirChamado(req, res) {
+    let conexao;
+    let transacaoIniciada = false;
+
     try {
+        conexao = await pool.connect();
+
         const {
             categoria_id,
             titulo,
@@ -65,7 +71,7 @@ async function abrirChamado(req, res) {
         }
 
         // Verificar se a categoria existe
-        const categoria = await pool.query(
+        const categoria = await conexao.query(
             'SELECT id FROM categorias WHERE id = $1',
             [Number(categoria_id)]
         );
@@ -76,8 +82,12 @@ async function abrirChamado(req, res) {
             });
         }
 
+        // Iniciar transação
+        await conexao.query('BEGIN');
+        transacaoIniciada = true;
+
         // Inserir chamado no banco
-        const resultado = await pool.query(
+        const resultado = await conexao.query(
             `INSERT INTO chamados
                 (usuario_id, categoria_id, titulo, descricao, prioridade)
              VALUES ($1, $2, $3, $4, $5)
@@ -91,20 +101,46 @@ async function abrirChamado(req, res) {
             ]
         );
 
+        const chamadoCriado = resultado.rows[0];
+
+        // Registrar abertura no histórico
+        await conexao.query(
+            `INSERT INTO historico_chamados
+                (chamado_id, usuario_id, mensagem)
+             VALUES ($1, $2, $3)`,
+            [
+                chamadoCriado.id,
+                req.usuario.id,
+                'Chamado criado.'
+            ]
+        );
+
+        // Confirmar transação
+        await conexao.query('COMMIT');
+        transacaoIniciada = false;
+
         return res.status(201).json({
             mensagem: 'Chamado aberto com sucesso!',
-            chamado: resultado.rows[0]
+            chamado: chamadoCriado
         });
 
     } catch (erro) {
+        if (conexao && transacaoIniciada) {
+            await conexao.query('ROLLBACK');
+        }
+
         console.error(erro);
 
         return res.status(500).json({
             mensagem: 'Erro ao abrir chamado.'
         });
+
+    } finally {
+        if (conexao) {
+            conexao.release();
+        }
     }
 }
-
 
 
 // Listar chamados conforme o perfil do usuário autenticado
@@ -195,32 +231,32 @@ async function buscarChamadoPorId(req, res) {
         const { id } = req.params;
 
         let consulta = `
-    SELECT
-        chamados.id,
-        chamados.usuario_id,
-        chamados.tecnico_id,
-        solicitante.nome AS solicitante,
-        tecnico.nome AS tecnico,
-        chamados.titulo,
-        chamados.descricao,
-        chamados.prioridade,
-        chamados.status,
-        chamados.criado_em,
-        chamados.atualizado_em,
-        categorias.nome AS categoria
-    FROM chamados
+            SELECT
+                chamados.id,
+                chamados.usuario_id,
+                chamados.tecnico_id,
+                solicitante.nome AS solicitante,
+                tecnico.nome AS tecnico,
+                chamados.titulo,
+                chamados.descricao,
+                chamados.prioridade,
+                chamados.status,
+                chamados.criado_em,
+                chamados.atualizado_em,
+                categorias.nome AS categoria
+            FROM chamados
 
-    INNER JOIN categorias
-        ON chamados.categoria_id = categorias.id
+            INNER JOIN categorias
+                ON chamados.categoria_id = categorias.id
 
-    INNER JOIN usuarios AS solicitante
-        ON chamados.usuario_id = solicitante.id
+            INNER JOIN usuarios AS solicitante
+                ON chamados.usuario_id = solicitante.id
 
-    LEFT JOIN usuarios AS tecnico
-        ON chamados.tecnico_id = tecnico.id
+            LEFT JOIN usuarios AS tecnico
+                ON chamados.tecnico_id = tecnico.id
 
-    WHERE chamados.id = $1
-`;
+            WHERE chamados.id = $1
+        `;
 
         const parametros = [id];
 
@@ -258,7 +294,6 @@ async function buscarChamadoPorId(req, res) {
         });
     }
 }
-
 
 
 // Atualizar status e registrar histórico
@@ -422,7 +457,8 @@ async function atualizarStatusChamado(req, res) {
     }
 }
 
- // Listar histórico de um chamado
+
+// Listar histórico de um chamado
 async function listarHistoricoChamado(req, res) {
     try {
         const { id } = req.params;
@@ -460,19 +496,22 @@ async function listarHistoricoChamado(req, res) {
             });
         }
 
-        // Buscar histórico
+        // Buscar histórico com o nome do usuário responsável
         const resultado = await pool.query(
             `SELECT
-                id,
-                chamado_id,
-                usuario_id,
-                mensagem,
-                status_anterior,
-                status_novo,
-                criado_em
+                historico_chamados.id,
+                historico_chamados.chamado_id,
+                historico_chamados.usuario_id,
+                usuarios.nome AS usuario,
+                historico_chamados.mensagem,
+                historico_chamados.status_anterior,
+                historico_chamados.status_novo,
+                historico_chamados.criado_em
              FROM historico_chamados
-             WHERE chamado_id = $1
-             ORDER BY criado_em ASC`,
+             INNER JOIN usuarios
+                ON historico_chamados.usuario_id = usuarios.id
+             WHERE historico_chamados.chamado_id = $1
+             ORDER BY historico_chamados.criado_em ASC`,
             [id]
         );
 
@@ -492,17 +531,22 @@ async function listarHistoricoChamado(req, res) {
 
 // Atribuir chamado a um técnico
 async function atribuirChamado(req, res) {
-    const conexao = await pool.connect();
+    let conexao;
 
     try {
         const { id } = req.params;
         const { tecnico_id } = req.body;
 
-        if (!Number.isInteger(Number(tecnico_id)) || Number(tecnico_id) <= 0) {
+        if (
+            !Number.isInteger(Number(tecnico_id)) ||
+            Number(tecnico_id) <= 0
+        ) {
             return res.status(400).json({
                 mensagem: 'ID do técnico inválido.'
             });
         }
+
+        conexao = await pool.connect();
 
         await conexao.query('BEGIN');
 
@@ -565,7 +609,9 @@ async function atribuirChamado(req, res) {
         });
 
     } catch (erro) {
-        await conexao.query('ROLLBACK');
+        if (conexao) {
+            await conexao.query('ROLLBACK');
+        }
 
         console.error(erro);
 
@@ -574,9 +620,12 @@ async function atribuirChamado(req, res) {
         });
 
     } finally {
-        conexao.release();
+        if (conexao) {
+            conexao.release();
+        }
     }
 }
+
 
 module.exports = {
     abrirChamado,
